@@ -2,6 +2,7 @@ import { h } from '../dom.js';
 import { getSettings, saveSettings, maskKey, DEFAULT_VOICE } from '../settings.js';
 import { createClaudeTranslator, describeClaudeError } from '../providers/translate-claude.js';
 import { createGoogleTts, describeGoogleError } from '../providers/tts-google.js';
+import { folderSupported, getFolder, chooseFolder, forgetFolder } from '../save-folder.js';
 
 const SAMPLE_TEXT = 'こんにちは。この声で動画を読み上げます。';
 
@@ -100,6 +101,35 @@ export function renderSettings(root) {
     }
   }
 
+  // 書き出しの保存先フォルダ
+  const folderState = h('span', { class: 'key-state' }, '確認中…');
+  const folderStatus = h('p', { class: 'status', role: 'status' });
+  const sayFolder = (msg, error) => { folderStatus.textContent = msg; folderStatus.className = error ? 'status error' : 'status'; };
+  const chooseBtn = h('button', { type: 'button', class: 'primary', disabled: !folderSupported }, '保存先フォルダを選ぶ');
+  const forgetBtn = h('button', { type: 'button', class: 'danger', disabled: true }, '解除する');
+  async function refreshFolder() {
+    const folder = await getFolder();
+    folderState.textContent = !folderSupported ? 'このブラウザでは使えません'
+      : folder ? `「${folder.name}」フォルダ` : '未設定（ダウンロードフォルダに保存されます）';
+    forgetBtn.disabled = !folder;
+  }
+  chooseBtn.addEventListener('click', async () => {
+    try {
+      const folder = await chooseFolder();
+      if (!folder) return sayFolder('フォルダの選択をやめました。');
+      await refreshFolder();
+      sayFolder(`保存先を「${folder.name}」フォルダにしました。次の「書き出す」から、このフォルダに保存します。`);
+    } catch (err) {
+      sayFolder(`このフォルダは選べませんでした。ドライブの一番上やシステムのフォルダは選べないことがあるので、その中に作ったフォルダを選んでください。（詳細: ${err.message}）`, true);
+    }
+  });
+  forgetBtn.addEventListener('click', async () => {
+    await forgetFolder();
+    await refreshFolder();
+    sayFolder('保存先フォルダを解除しました。次の「書き出す」からは、ふつうのダウンロードになります。');
+  });
+  refreshFolder();
+
   root.append(h('div', { class: 'stack' },
     h('h1', {}, '設定'),
     h('p', { class: 'note lead' },
@@ -131,6 +161,18 @@ export function renderSettings(root) {
       ),
       voiceStatus,
       h('p', { class: 'note' }, `初期設定は ${DEFAULT_VOICE} です。声を変えても、変換済みの動画の声は変わりません（変換し直すと新しい声になります）。`),
+    ),
+    h('section', { class: 'card', id: 'folder-section' },
+      h('h2', {}, '書き出しの保存先フォルダ（パソコンのChrome・Edge向け）'),
+      h('p', { class: 'key-line' }, '現在: ', folderState),
+      h('div', { class: 'row gap' }, chooseBtn, forgetBtn),
+      folderStatus,
+      h('p', { class: 'note' },
+        folderSupported
+          ? '選んでおくと、変換一覧の「書き出す」を押したときに、保存画面を出さずにこのフォルダへ保存します（同じ名前があるときは番号を付け、上書きしません）。Googleドライブ パソコン版の「マイドライブ」の中のフォルダを選べば、スマホのドライブからそのまま取り出せます。'
+          : 'このブラウザはフォルダを覚える機能に対応していないため、「書き出す」は今までどおりダウンロードになります（スマホや、Chrome・Edge以外のブラウザ）。'),
+      folderSupported && h('p', { class: 'note' },
+        'ブラウザを開き直したあとなどに、書き出すとき「このフォルダへの変更を保存しますか」のような確認が出ることがあります。許可すると保存され、断るとふつうのダウンロードになります。'),
     ),
   ));
 }

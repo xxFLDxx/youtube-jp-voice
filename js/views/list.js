@@ -3,6 +3,7 @@ import { listItems, removeItem } from '../store.js';
 import { thumbnailUrl } from '../youtube.js';
 import { deleteVideo } from '../db.js';
 import { exportVideo, download, readHeader, importVideo, formatSize } from '../transfer.js';
+import { getFolder, ensureWritable, saveToFolder } from '../save-folder.js';
 
 const VOICE_LABEL = { google: '声: Google Chirp 3 HD', browser: '声: ブラウザ読み上げ', sample: '見本データ' };
 
@@ -47,10 +48,29 @@ export function renderList(root) {
   async function exportItem(item, btn) {
     btn.disabled = true;
     try {
+      // 設定画面で保存先フォルダを選んであれば、そこへ保存する。
+      // 書き込みの許可の確認は、ボタンを押した直後（ほかの処理より先）に行う必要がある
+      const folder = await getFolder();
+      let fallbackNote = '';
+      let useFolder = false;
+      if (folder) {
+        useFolder = await ensureWritable(folder);
+        if (!useFolder) fallbackNote = `「${folder.name}」フォルダへの書き込みが許可されなかったため、ふつうのダウンロードにしました。`;
+      }
       say('書き出すファイルを作っています…');
       const { blob, filename, audioCount } = await exportVideo(item.videoId);
+      const detail = `（${formatSize(blob.size)}、音声 ${audioCount} 件）`;
+      if (useFolder) {
+        try {
+          const savedAs = await saveToFolder(folder, blob, filename);
+          const renamed = savedAs !== filename ? '同じ名前のファイルがあったので、番号を付けました。' : '';
+          return say(`「${folder.name}」フォルダに保存しました: 「${savedAs}」${detail}。${renamed}`);
+        } catch (err) {
+          fallbackNote = `「${folder.name}」フォルダに保存できなかったため（フォルダが見つからない、ドライブがつながっていない、など）、ふつうのダウンロードにしました。`;
+        }
+      }
       download(blob, filename);
-      say(`「${filename}」を書き出しました（${formatSize(blob.size)}、音声 ${audioCount} 件）。ダウンロードフォルダに保存されます。`);
+      say(`${fallbackNote}「${filename}」を書き出しました${detail}。ダウンロードフォルダに保存されます。`, !!fallbackNote);
     } catch (err) {
       say(err.message || '書き出しに失敗しました。', true);
     } finally {
