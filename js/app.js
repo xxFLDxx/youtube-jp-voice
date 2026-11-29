@@ -5,6 +5,8 @@ import { renderList } from './views/list.js';
 import { renderWatch } from './views/watch.js';
 import { renderSettings } from './views/settings.js';
 import { takeIncoming } from './receive.js';
+import { startUpdateCheck } from './update-check.js';
+import { h } from './dom.js';
 
 const root = document.getElementById('view');
 let cleanup = null;
@@ -38,3 +40,17 @@ function route() {
 
 window.addEventListener('hashchange', route);
 route();
+
+// アプリの新しい版が出ていたら、画面の上に知らせる
+const updater = startUpdateCheck({
+  onUpdate() {
+    if (document.getElementById('update-banner')) return;
+    document.querySelector('.app-header').after(
+      h('div', { id: 'update-banner', class: 'update-banner', role: 'status' },
+        h('span', {}, 'アプリの新しい版があります。変換中でなければ、更新してください。'),
+        h('button', { type: 'button', class: 'primary', onclick: () => location.reload() }, '最新版に更新'),
+      ));
+  },
+});
+window.__ytjpCheckForUpdate = updater.check;   // 動作確認用
+
