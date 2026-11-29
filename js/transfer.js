@@ -15,6 +15,38 @@ export function formatSize(bytes) {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// ファイル名に使えない記号 → 見た目の近い全角の文字
+const UNSAFE = { '\\': '＼', '/': '／', ':': '：', '*': '＊', '?': '？', '"': '”', '<': '＜', '>': '＞', '|': '｜' };
+const MAX_NAME_CHARS = 80;    // 長すぎるタイトルを切る長さ（文字数）
+const MAX_NAME_BYTES = 200;   // 同（保存時の大きさ。多くの端末で、ファイル名は255バイトまで）
+// Windows で特別な意味を持つ名前（そのままではファイル名にできない）
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+// 書き出すファイルの名前を決める: 「動画タイトル.ytjp」。タイトルが無いときは「ytjp-<動画ID>.ytjp」
+export function exportFilename(title, videoId) {
+  const fallback = `ytjp-${videoId}.ytjp`;
+  let name = String(title ?? '');
+  if (name.trim() === `動画 ${videoId}`) return fallback;   // 名前を付けずに変換したときの仮の名前
+  name = name
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')   // 改行などの制御文字・見えない文字は取り除く
+    .replace(/[\\/:*?"<>|]/g, (ch) => UNSAFE[ch])
+    .replace(/\s+/g, ' ');
+  const trim = (t) => t.replace(/^[\s.]+/, '').replace(/[\s.]+$/, '');   // 前後の空白と、先頭・末尾のドット
+  name = trim(name);
+  // 長すぎるタイトルは切る（絵文字などを途中で割らないよう、1文字ずつ数える）
+  const encoder = new TextEncoder();
+  let out = '', bytes = 0, count = 0;
+  for (const ch of name) {
+    const size = encoder.encode(ch).length;
+    if (count >= MAX_NAME_CHARS || bytes + size > MAX_NAME_BYTES) break;
+    out += ch; bytes += size; count++;
+  }
+  name = trim(out);
+  if (!name) return fallback;
+  if (RESERVED.test(name)) name = `_${name}`;
+  return `${name}.ytjp`;
+}
+
 // 戻り値: { blob, filename, audioCount }
 export async function exportVideo(videoId) {
   const rec = await db.getTranscript(videoId);
@@ -34,9 +66,7 @@ export async function exportVideo(videoId) {
   new DataView(length.buffer).setUint32(0, header.length, true);
   return {
     blob: new Blob([MAGIC, length, header, ...blobs], { type: 'application/octet-stream' }),
-    // ファイル名は英数字だけにする（日本語の名前だと、環境によって名前が付かないことがあるため）。
-    // 動画の名前はファイルの中に入っているので、読み込むと元の名前で一覧に出る
-    filename: `ytjp-${videoId}.ytjp`,
+    filename: exportFilename(rec.title, videoId),
     audioCount: audio.length,
   };
 }
