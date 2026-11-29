@@ -4,6 +4,7 @@ import { getTranscript, createSpeechFor, browserSpeech } from '../config.js';
 import { getItem, updateItem } from '../store.js';
 import { getTranscript as getSaved, putTranscript } from '../db.js';
 import { SyncEngine } from '../sync.js';
+import { createZoomMode } from '../zoom.js';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const YT_ERRORS = {
@@ -34,12 +35,37 @@ export function renderWatch(root, videoId) {
 
   const isPlaying = () => ready && player.getPlayerState() === window.YT.PlayerState.PLAYING;
 
+  // --- 拡大モード（全画面・横向き・指で拡大） ---
+  const zoomPlayBtn = h('button', { type: 'button', class: 'primary', onclick: () => playBtn.click() }, '▶ 再生');
+  const setPlayLabel = (label) => { playBtn.textContent = label; zoomPlayBtn.textContent = label; };
+  const skip = (sec) => { if (ready) player.seekTo(Math.max(0, player.getCurrentTime() + sec), true); };
+  const zoomLayer = h('div', { class: 'zoom-layer', 'aria-hidden': 'true' });
+  const zoomBar = h('div', { class: 'zoom-bar' },
+    zoomPlayBtn,
+    h('button', { type: 'button', onclick: () => skip(-10) }, '−10秒'),
+    h('button', { type: 'button', onclick: () => skip(10) }, '＋10秒'),
+    h('button', { type: 'button', onclick: () => zoom.reset() }, '等倍に戻す'),
+    h('button', { type: 'button', onclick: () => zoom.exit() }, '拡大モードを終了'),
+  );
+  const playerFrame = h('div', { class: 'player-frame' }, playerHost);
+  const zoomViewport = h('div', { class: 'zoom-viewport' }, playerFrame, zoomLayer);
+  const zoomRoot = h('div', { class: 'zoom-root' }, zoomViewport, zoomBar);
+  const zoomBtn = h('button', { type: 'button', 'aria-pressed': 'false' }, '拡大モード');
+  const zoom = createZoomMode({
+    root: zoomRoot, viewport: zoomViewport, frame: playerFrame, layer: zoomLayer, bar: zoomBar,
+    onChange: (on) => zoomBtn.setAttribute('aria-pressed', String(on)),
+  });
+  zoomBtn.addEventListener('click', () => {
+    speech.unlock();
+    if (zoom.active) zoom.exit(); else zoom.enter();
+  });
+
   playBtn.addEventListener('click', () => {
     if (!ready) return;
     speech.unlock();           // タップ直後に呼ぶことでスマホの読み上げ制限を解除
     if (engine?.holding) {             // 声待ちで動画が止まっている最中に押された → 本当に一時停止
       engine.pause();
-      playBtn.textContent = '▶ 再生';
+      setPlayLabel('▶ 再生');
       return;
     }
     if (isPlaying()) player.pauseVideo(); else player.playVideo();
@@ -52,12 +78,13 @@ export function renderWatch(root, videoId) {
 
   root.append(h('section', { class: 'watch' },
     h('div', { class: 'watch-main' },
-      h('div', { class: 'player-frame' }, playerHost),
+      zoomRoot,
       current,
       h('div', { class: 'controls' },
         playBtn,
         h('label', { for: 'speed' }, '速度 ', speedSel),
         h('label', { class: 'check', for: 'voice' }, voiceChk, ' 日本語で読み上げる'),
+        zoomBtn,
       ),
       status,
       title,
@@ -170,7 +197,7 @@ export function renderWatch(root, videoId) {
           // 声待ちでアプリ自身が動画を止めたときの通知は、一時停止として扱わない
           if (e.data === YT.PlayerState.PAUSED && engine?.isHoldPause()) return;
           // 読み込み待ちは「再生中の一時的な足踏み」として扱い、声は止めない
-          if (!buffering) playBtn.textContent = playing ? '一時停止' : '▶ 再生';
+          if (!buffering) setPlayLabel(playing ? '一時停止' : '▶ 再生');
           if (e.data === YT.PlayerState.PAUSED || e.data === YT.PlayerState.ENDED) engine?.pause();
           else engine?.setPlaying(playing);
         },
@@ -185,6 +212,7 @@ export function renderWatch(root, videoId) {
 
   return () => {
     disposed = true;
+    zoom.dispose();
     engine?.stop();
     speech.stop();
     speech.dispose?.();

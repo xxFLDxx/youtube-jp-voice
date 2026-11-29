@@ -121,3 +121,26 @@ details.note p { margin: 6px 0; }
   .video-item { flex-direction: column; align-items: stretch; }
   .item-actions { justify-content: flex-start; }
 }
+
+/* 拡大モード（ふだんは .zoom-root はただの入れ物。拡大モード中だけ全画面用の見た目になる） */
+.zoom-viewport { position: relative; }
+.zoom-layer, .zoom-bar { display: none; }
+.zoom-root.zoom-on { background: #000; width: 100%; height: 100%; }
+.zoom-root.zoom-pseudo { position: fixed; inset: 0; z-index: 1000; height: 100dvh; }
+.zoom-on .zoom-viewport {
+  position: absolute; inset: 0; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+}
+.zoom-on .player-frame {
+  flex: none; border-radius: 0; transform-origin: 0 0;
+  width: min(100%, calc(100dvh * 16 / 9)); max-height: 100%;
+}
+.zoom-on .zoom-layer { display: block; position: absolute; inset: 0; touch-action: none; cursor: grab; }
+.zoom-on .zoom-bar {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, .6); transition: opacity .25s;
+}
+.zoom-on .zoom-bar.zoom-bar-hidden { opacity: 0; pointer-events: none; }
+.zoom-bar button { padding: 8px 14px; }
