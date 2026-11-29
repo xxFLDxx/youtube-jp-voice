@@ -37,6 +37,8 @@ export class SyncEngine {
     this.speakSeq = 0;
     this.lastT = null;
     this.lastNow = 0;
+    this.seekTarget = null;  // アプリ側でシークした直後、プレーヤーの位置が追いつくのを待っている移動先
+    this.seekDeadline = 0;
     this.charsPerSec = 4.5;  // 標準速度で1秒に読める文字数（実測で補正していく）
     this.timer = null;
   }
@@ -77,6 +79,15 @@ export class SyncEngine {
   // （止めた直後・再開した直後に遅れて届く通知も含めて判定する）
   isHoldPause() {
     return this.holding || performance.now() - this.holdEndedAt < 500;
+  }
+
+  // アプリ側のボタンやシークバーで再生位置を動かした（target = 移動先の秒）。
+  // すぐ黙り、プレーヤーの位置が移動先に追いついてから、その位置の文を読み始める。
+  // （追いつく前の古い位置の文を、一瞬読み始めてしまうのを防ぐ）
+  notifySeek(target) {
+    this.resync('シーク');
+    this.seekTarget = target;
+    this.seekDeadline = performance.now() + 2000;
   }
 
   // 再生速度が変わった: 読み上げ中の文はそのまま読み終え、次の文から新しい速度にする
@@ -120,6 +131,11 @@ export class SyncEngine {
     // （位置の通知が少し止まってからまとめて進むことがあり、それをシークと誤認しないため）
     const rate = this.getRate() || 1;
     const now = performance.now();
+    if (this.seekTarget !== null) {
+      if (Math.abs(t - this.seekTarget) > 1 && now < this.seekDeadline) return;   // まだ古い位置が返ってきている
+      this.seekTarget = null;
+      this.lastT = null;       // 移動後の位置を新しい基準にする
+    }
     if (this.lastT === null) {
       this.lastT = t;
       this.lastNow = now;

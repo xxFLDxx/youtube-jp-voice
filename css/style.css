@@ -144,3 +144,12 @@ details.note p { margin: 6px 0; }
 }
 .zoom-on .zoom-bar.zoom-bar-hidden { opacity: 0; pointer-events: none; }
 .zoom-bar button { padding: 8px 14px; }
+.zoom-seek-row { flex: 1 0 100%; display: flex; align-items: center; gap: 12px; color: #fff; }
+.zoom-seek { flex: 1; height: 36px; display: flex; align-items: center; touch-action: none; cursor: pointer; }
+.zoom-seek-track { position: relative; width: 100%; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .35); }
+.zoom-seek-fill { height: 100%; border-radius: 3px; background: var(--accent); width: 0; }
+.zoom-seek-thumb {
+  position: absolute; top: 50%; left: 0; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; transform: translate(-50%, -50%); box-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+}
+.zoom-time { font-variant-numeric: tabular-nums; font-size: 14px; white-space: nowrap; }

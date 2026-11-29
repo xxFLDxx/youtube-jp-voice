@@ -38,9 +38,77 @@ export function renderWatch(root, videoId) {
   // --- 拡大モード（全画面・横向き・指で拡大） ---
   const zoomPlayBtn = h('button', { type: 'button', class: 'primary', onclick: () => playBtn.click() }, '▶ 再生');
   const setPlayLabel = (label) => { playBtn.textContent = label; zoomPlayBtn.textContent = label; };
-  const skip = (sec) => { if (ready) player.seekTo(Math.max(0, player.getCurrentTime() + sec), true); };
+  // アプリ側から再生位置を動かす（声も移動先に合わせ直す）
+  function seekTo(sec) {
+    if (!ready) return;
+    const max = player.getDuration?.() || Infinity;
+    const target = Math.min(Math.max(0, sec), Math.max(0, max - 0.5));
+    player.seekTo(target, true);
+    engine?.notifySeek(target);
+  }
+  const skip = (sec) => seekTo(player.getCurrentTime() + sec);
+
+  // シークバー（拡大モードの下のボタンの上段）
+  const seekFill = h('div', { class: 'zoom-seek-fill' });
+  const seekThumb = h('div', { class: 'zoom-seek-thumb' });
+  const seekTrack = h('div', { class: 'zoom-seek-track' }, seekFill, seekThumb);
+  const seekBar = h('div', {
+    class: 'zoom-seek', role: 'slider', tabindex: '0', 'aria-label': '再生位置',
+    'aria-valuemin': '0', 'aria-valuemax': '0', 'aria-valuenow': '0',
+  }, seekTrack);
+  const seekTime = h('span', { class: 'zoom-time' }, '0:00 / 0:00');
+  let seekDrag = null;         // ドラッグ中: { id: 指の番号, t: 指の位置にあたる秒 }
+  let seekTimer = null;
+
+  function showSeek(current, duration) {
+    const ratio = duration > 0 ? Math.min(Math.max(current / duration, 0), 1) : 0;
+    seekFill.style.width = `${ratio * 100}%`;
+    seekThumb.style.left = `${ratio * 100}%`;
+    seekTime.textContent = `${formatTime(current)} / ${formatTime(duration)}`;
+    seekBar.setAttribute('aria-valuemax', String(Math.round(duration)));
+    seekBar.setAttribute('aria-valuenow', String(Math.round(current)));
+    seekBar.setAttribute('aria-valuetext', seekTime.textContent);
+  }
+  function refreshSeek() {
+    if (!ready || seekDrag) return;
+    showSeek(player.getCurrentTime() || 0, player.getDuration?.() || 0);
+  }
+  // 指の横位置 → 秒
+  function timeAt(clientX) {
+    const r = seekTrack.getBoundingClientRect();
+    const ratio = r.width > 0 ? Math.min(Math.max((clientX - r.left) / r.width, 0), 1) : 0;
+    return ratio * (player.getDuration?.() || 0);
+  }
+  function endSeekDrag(commit) {
+    if (!seekDrag) return;
+    const target = seekDrag.t;
+    seekDrag = null;
+    zoom.setInteracting(false);
+    if (commit) seekTo(target);
+    refreshSeek();
+  }
+  seekBar.addEventListener('pointerdown', (e) => {
+    if (!ready || seekDrag) return;          // 2本目の指は無視する
+    e.preventDefault();
+    seekBar.setPointerCapture?.(e.pointerId);
+    seekDrag = { id: e.pointerId, t: timeAt(e.clientX) };
+    zoom.setInteracting(true);               // ドラッグ中は下のボタンを隠さず、映像の拡大・移動も止める
+    showSeek(seekDrag.t, player.getDuration?.() || 0);
+  });
+  seekBar.addEventListener('pointermove', (e) => {
+    if (!seekDrag || e.pointerId !== seekDrag.id) return;
+    seekDrag.t = timeAt(e.clientX);
+    showSeek(seekDrag.t, player.getDuration?.() || 0);
+  });
+  seekBar.addEventListener('pointerup', (e) => { if (seekDrag && e.pointerId === seekDrag.id) endSeekDrag(true); });
+  seekBar.addEventListener('pointercancel', (e) => { if (seekDrag && e.pointerId === seekDrag.id) endSeekDrag(false); });
+  seekBar.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); skip(-5); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); skip(5); }
+  });
   const zoomLayer = h('div', { class: 'zoom-layer', 'aria-hidden': 'true' });
   const zoomBar = h('div', { class: 'zoom-bar' },
+    h('div', { class: 'zoom-seek-row' }, seekBar, seekTime),
     zoomPlayBtn,
     h('button', { type: 'button', onclick: () => skip(-10) }, '−10秒'),
     h('button', { type: 'button', onclick: () => skip(10) }, '＋10秒'),
@@ -53,7 +121,13 @@ export function renderWatch(root, videoId) {
   const zoomBtn = h('button', { type: 'button', 'aria-pressed': 'false' }, '拡大モード');
   const zoom = createZoomMode({
     root: zoomRoot, viewport: zoomViewport, frame: playerFrame, layer: zoomLayer, bar: zoomBar,
-    onChange: (on) => zoomBtn.setAttribute('aria-pressed', String(on)),
+    onChange: (on) => {
+      zoomBtn.setAttribute('aria-pressed', String(on));
+      // 拡大モード中だけ、シークバーの表示を更新し続ける
+      clearInterval(seekTimer);
+      if (on) { refreshSeek(); seekTimer = setInterval(refreshSeek, 250); }
+      else endSeekDrag(false);
+    },
   });
   zoomBtn.addEventListener('click', () => {
     speech.unlock();
@@ -213,6 +287,7 @@ export function renderWatch(root, videoId) {
   return () => {
     disposed = true;
     zoom.dispose();
+    clearInterval(seekTimer);
     engine?.stop();
     speech.stop();
     speech.dispose?.();

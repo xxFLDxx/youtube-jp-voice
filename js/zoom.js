@@ -12,6 +12,7 @@ export function createZoomMode({ root, viewport, frame, layer, bar, onChange = (
   let base = null;             // 指の本数が変わった時点の基準
   let tap = null;
   let barTimer = null;
+  let interacting = false;     // 下のボタン（シークバーなど）を操作中か
 
   const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 
@@ -44,10 +45,11 @@ export function createZoomMode({ root, viewport, frame, layer, bar, onChange = (
   function showBar() {
     bar.classList.remove('zoom-bar-hidden');
     clearTimeout(barTimer);
-    barTimer = setTimeout(() => { if (active) bar.classList.add('zoom-bar-hidden'); }, BAR_VISIBLE_MS);
+    barTimer = setTimeout(() => { if (active && !interacting) bar.classList.add('zoom-bar-hidden'); }, BAR_VISIBLE_MS);
   }
 
   function onDown(e) {
+    if (interacting) return;   // シークバーを操作中の別の指は、拡大・移動として扱わない
     layer.setPointerCapture?.(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     tap = pointers.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
@@ -90,6 +92,21 @@ export function createZoomMode({ root, viewport, frame, layer, bar, onChange = (
     ty = p.y - content.y * scale;
     apply();
   }
+  // 下のボタンに触れたら、隠れるまでの時間を数え直す
+  bar.addEventListener('pointerdown', () => { if (active) showBar(); });
+
+  // シークバーのドラッグ中など: 下のボタンを隠さず、映像側の指操作（拡大・移動）も止める
+  function setInteracting(on) {
+    interacting = on;
+    if (on) {
+      clearTimeout(barTimer);
+      bar.classList.remove('zoom-bar-hidden');
+      pointers.clear();
+      base = null;
+      tap = null;
+    } else if (active) showBar();
+  }
+
   layer.addEventListener('pointerdown', onDown);
   layer.addEventListener('pointermove', onMove);
   layer.addEventListener('pointerup', onUp);
@@ -102,6 +119,7 @@ export function createZoomMode({ root, viewport, frame, layer, bar, onChange = (
     active = false;
     pseudo = false;
     clearTimeout(barTimer);
+    interacting = false;
     pointers.clear();
     base = null;
     reset();
@@ -148,7 +166,7 @@ export function createZoomMode({ root, viewport, frame, layer, bar, onChange = (
   }
 
   return {
-    enter, exit, reset,
+    enter, exit, reset, setInteracting,
     get active() { return active; },
     dispose() {
       exit();
