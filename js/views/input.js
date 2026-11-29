@@ -9,11 +9,12 @@ import { runConversion } from '../convert.js';
 import { describeClaudeError } from '../providers/translate-claude.js';
 import { describeGoogleError } from '../providers/tts-google.js';
 import * as db from '../db.js';
+import { waitForTranscript } from '../receive.js';
 
 const PHASE_LABEL = { translate: '翻訳しています', tts: '音声を作っています' };
 
 // 戻り値: 画面を離れるときの後片付け関数
-export function renderInput(root, { resumeId } = {}) {
+export function renderInput(root, { resumeId, incoming } = {}) {
   let controller = null;   // 変換中の中断用
   let phase = 'translate';
 
@@ -76,11 +77,13 @@ export function renderInput(root, { resumeId } = {}) {
   const bmLink = h('a', {
     class: 'button bookmarklet', href: '#', draggable: 'true',
     onclick: (e) => { e.preventDefault(); bmStatus.textContent = 'ここでは押さずに、ブックマークバーへドラッグしてください。'; },
-  }, '文字起こしコピー');
+  }, '文字起こしをアプリへ');
   const bmStatus = h('span', { class: 'note', role: 'status' });
   const bmCopy = h('button', { type: 'button', disabled: true }, 'コードをコピー');
   fetch('bookmarklet/transcript-copy.js').then(r => r.ok ? r.text() : Promise.reject()).then(src => {
-    const code = 'javascript:' + encodeURIComponent(src);
+    // ブックマークレットに、このアプリのアドレスを埋め込む（押したときにここを新しいタブで開くため）
+    const appUrl = location.origin + location.pathname;
+    const code = 'javascript:' + encodeURIComponent(src.replaceAll('__APP_URL__', appUrl));
     bmLink.setAttribute('href', code);
     bmCopy.disabled = false;
     bmCopy.addEventListener('click', async () => {
@@ -202,8 +205,10 @@ export function renderInput(root, { resumeId } = {}) {
               '（バーが出ていないときは Ctrl+Shift+B、Mac は ⌘+Shift+B）。'),
             h('p', { class: 'row gap' }, bmLink, bmCopy),
             h('p', {}, bmStatus),
-            h('p', {}, '使い方: YouTubeで動画のページを開く → 登録した「文字起こしコピー」を押す → 「コピーしました」と出たら、この欄に貼り付ける。',
-              'URLと名前も自動で入ります。'),
+            h('p', {}, '使い方: YouTubeで動画のページを開く → 登録した「文字起こしをアプリへ」を押す → このアプリが新しいタブで開き、',
+              '文字起こし・URL・名前が自動で入ります。あとは料金の目安を確認して「変換する」を押すだけです。'),
+            h('p', {}, '新しいタブが開かなかったときは、文字起こしがクリップボードにコピーされているので、この欄に貼り付けてください。',
+              '以前の「文字起こしコピー」を登録している場合は、それを削除して、このボタンを登録し直してください。'),
           ),
           h('details', { class: 'note' },
             h('summary', {}, '手でコピーするしかた'),
@@ -236,6 +241,25 @@ export function renderInput(root, { resumeId } = {}) {
       }, s.title)),
     );
   }).catch(() => {});
+
+  // ブックマークレットから開かれたとき: 受け取った文字起こしを欄に入れる
+  function fillFromBookmarklet(text) {
+    textArea.value = text;
+    adoptHeader();
+    showEstimate();
+    const lines = parseTranscript(text).length;
+    if (lines) say(`ブックマークから文字起こし ${lines} 行を受け取りました。内容と料金の目安を確認して「変換する」を押してください。`);
+    else say('ブックマークからデータを受け取りましたが、時刻つきの行を読み取れませんでした。', true);
+  }
+  const PASTE_HINT = '文字起こしはクリップボードにコピーされているはずなので、「英語の文字起こし」の欄に貼り付けてください。';
+  if (incoming?.kind === 'data') fillFromBookmarklet(incoming.text);
+  else if (incoming?.kind === 'message') {
+    say('ブックマークから文字起こしを受け取っています…');
+    waitForTranscript(incoming.nonce).then(fillFromBookmarklet)
+      .catch(() => say(`文字起こしを受け取れませんでした。${PASTE_HINT}`, true));
+  } else if (incoming?.kind === 'rejected') {
+    say(`YouTubeのページで押したブックマーク以外から開かれたため、データは受け取りませんでした。${PASTE_HINT}`, true);
+  }
 
   // 変換一覧の「続きから再開」から来たとき
   if (resumeId) {

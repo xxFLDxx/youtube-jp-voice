@@ -4,6 +4,7 @@ import { renderInput } from './views/input.js';
 import { renderList } from './views/list.js';
 import { renderWatch } from './views/watch.js';
 import { renderSettings } from './views/settings.js';
+import { takeIncoming } from './receive.js';
 
 const root = document.getElementById('view');
 let cleanup = null;
@@ -12,6 +13,14 @@ function route() {
   cleanup?.();
   cleanup = null;
   root.replaceChildren();
+
+  // ブックマークレットから開かれた場合は、受け渡しの指定を取り出してURL入力画面へ
+  const incoming = takeIncoming();
+  if (incoming) {
+    cleanup = renderInput(root, { incoming });
+    document.querySelectorAll('[data-nav]').forEach(a => a.toggleAttribute('aria-current', a.dataset.nav === 'input'));
+    return;
+  }
 
   const hash = location.hash.replace(/^#\/?/, '');
   const [name, arg] = hash.split('/');

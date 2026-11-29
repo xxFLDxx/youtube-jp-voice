@@ -1,10 +1,14 @@
-// ブックマークレット: YouTube の動画ページで押すと、表示中の文字起こしを時刻つきでクリップボードにコピーします。
+// ブックマークレット: YouTube の動画ページで押すと、表示中の文字起こしを時刻つきで取得し、
+// アプリを新しいタブで開いて、文字起こし欄に自動で入れます（同時にクリップボードにもコピーします）。
 // ・文字起こしパネルが閉じていれば、開いてから取得します。
 // ・読むのは、ページに表示されている文字起こしパネルの文字だけです（手で選んでコピーするのと同じ内容）。
-// ・YouTube 以外には何も送信しません。
+// ・渡す先は、登録したアプリのタブだけです。ほかには何も送信しません。
+// ・__APP_URL__ は、アプリの画面からブックマークを登録するときに、アプリのアドレスに置き換わります。
 (async function () {
   const TS = /^(?:\d{1,2}:)?\d{1,2}:\d{2}$/;
   const BOX_ID = 'ytjp-transcript-copy';
+  const APP_URL = '__APP_URL__';
+  const URL_LIMIT = 1000000;   // これより長いとアドレスに載せず、タブ同士の通信（postMessage）で渡す
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // ---- 右上に出す小さな案内 ----
@@ -161,11 +165,58 @@
       return ok;
     }
   }
-  const doneText = `文字起こし ${cues.length} 行をコピーしました。アプリの「英語の文字起こし」の欄に貼り付けてください。${notEnglish}`;
-  const retry = button('クリップボードにコピー', true, async () => {
-    if (await copy()) show(doneText);
-    else show('コピーできませんでした。ブラウザの設定でクリップボードの利用が止められていないか確認してください。', retry);
+  // ---- アプリを新しいタブで開いて、文字起こしを渡す ----
+  // 戻り値: 'sent'（渡した） | 'blocked'（タブを開けなかった） | 'failed'（開いたが渡せなかった）
+  async function openApp() {
+    let appOrigin;
+    try { appOrigin = new URL(APP_URL).origin; } catch (e) { return 'blocked'; }   // 古い登録のしかた（アプリのアドレスなし）
+    const encoded = encodeURIComponent(output);
+    if (encoded.length <= URL_LIMIT) {
+      // ふつうの長さ: アドレスの # 以降に載せる（# 以降はサーバーには送られず、開いたアプリだけが読む）
+      return window.open(`${APP_URL}#/receive?d=${encoded}`, '_blank') ? 'sent' : 'blocked';
+    }
+    // とても長いとき: 合言葉を決めてアプリを開き、「準備できた」の知らせを待ってから渡す
+    const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
+    let win = null;
+    const result = new Promise((resolve) => {
+      const timer = setTimeout(() => { window.removeEventListener('message', onMessage); resolve('failed'); }, 15000);
+      function onMessage(e) {
+        if (e.origin !== appOrigin || e.source !== win) return;
+        if (!e.data || e.data.type !== 'ytjp-ready' || e.data.nonce !== nonce) return;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMessage);
+        win.postMessage({ type: 'ytjp-transcript', nonce, text: output }, appOrigin);   // 送り先はアプリだけ
+        resolve('sent');
+      }
+      window.addEventListener('message', onMessage);
+    });
+    win = window.open(`${APP_URL}#/receive?n=${nonce}`, '_blank');
+    return win ? result : 'blocked';
+  }
+
+  const copyBtn = button('クリップボードにコピー', false, async () => {
+    if (await copy()) show(`文字起こし ${cues.length} 行をコピーしました。アプリの「英語の文字起こし」の欄に貼り付けてください。${notEnglish}`);
+    else show('コピーできませんでした。ブラウザの設定でクリップボードの利用が止められていないか確認してください。', copyBtn);
   });
-  if (await copy()) show(doneText);
-  else show(`文字起こし ${cues.length} 行を読み取りました。下のボタンを押すとコピーします。${notEnglish}`, retry);
+  const openBtn = button('アプリで開く', true, () => deliver(true));
+
+  // copied: クリップボードへのコピーが済んでいるか
+  async function deliver(copied) {
+    show(`文字起こし ${cues.length} 行をアプリに渡しています…`);
+    const result = await openApp();
+    const clip = copied ? '文字起こしはクリップボードにコピーしてあります。' : '';
+    if (result === 'sent') {
+      show(`アプリを新しいタブで開き、文字起こし ${cues.length} 行を渡しました。${notEnglish}`);
+    } else if (result === 'blocked') {
+      // 新しいタブを開けなかった（ポップアップのブロックなど）
+      show(`新しいタブを開けませんでした。${clip}アプリを開いて「英語の文字起こし」の欄に貼り付けるか、下のボタンを押してください。${notEnglish}`,
+        openBtn, ...(copied ? [] : [copyBtn]));
+    } else {
+      show(`アプリは開きましたが、文字起こしを渡せませんでした。${clip}アプリの「英語の文字起こし」の欄に貼り付けてください。${notEnglish}`,
+        ...(copied ? [] : [copyBtn]));
+    }
+  }
+
+  // 先にクリップボードへコピーしてから（新しいタブを開くとこのページが裏に回るため）、アプリを開く
+  deliver(await copy());
 })();
