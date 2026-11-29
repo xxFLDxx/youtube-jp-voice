@@ -3,9 +3,11 @@
 //
 // ファイルの形（拡張子 .ytjp）:
 //   [目印 "YTJP1\n" 6バイト][見出しの長さ 4バイト][見出し(JSON)][音声データを順に連結]
-//   見出し: { format, videoId, title, voice, segments:[{start,end,text,audioDur?}], audio:[{i, size, type}] }
+//   見出し: { format, videoId, title, voice, segments:[{start,end,text,audioDur?}], audio:[{i, size, type}], thumb? }
+//   thumb: 一覧用のサムネイル画像（320×180、data: で始まる文字列）。無いファイル（古い形式）もそのまま読み込める
 import * as db from './db.js';
 import { addItem } from './store.js';
+import { isValidThumb } from './thumb.js';
 
 const MAGIC = 'YTJP1\n';
 const MAX_HEADER = 20 * 1024 * 1024;
@@ -61,6 +63,7 @@ export async function exportVideo(videoId) {
   }
   const header = new TextEncoder().encode(JSON.stringify({
     format: 1, videoId, title: rec.title, voice: rec.voice || null, segments: rec.segments, audio,
+    ...(isValidThumb(rec.thumb) ? { thumb: rec.thumb } : {}),
   }));
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, header.length, true);
@@ -116,6 +119,7 @@ export async function readHeader(file) {
     videoId: h.videoId,
     title: String(h.title || `動画 ${h.videoId}`).slice(0, 200),
     voice: typeof h.voice === 'string' ? h.voice : null,
+    thumb: isValidThumb(h.thumb) ? h.thumb : '',
     segments, audio,
   };
 }
@@ -123,7 +127,7 @@ export async function readHeader(file) {
 // 読み込んでこのブラウザに保存する。onProgress(済んだ数, 全体の数)
 export async function importVideo(file, header, onProgress = () => {}) {
   navigator.storage?.persist?.().catch(() => {});   // 保存したデータを、ブラウザに勝手に消されにくくする
-  const { videoId, title, voice, segments, audio } = header;
+  const { videoId, title, voice, segments, audio, thumb } = header;
   await db.deleteVideo(videoId);
   for (let n = 0; n < audio.length; n++) {
     const a = audio[n];
@@ -132,7 +136,7 @@ export async function importVideo(file, header, onProgress = () => {}) {
     await db.putAudio(videoId, a.i, new Blob([bytes], { type: a.type }));
     onProgress(n + 1, audio.length);
   }
-  await db.putTranscript({ videoId, title, segments, source: 'import', voice });
+  await db.putTranscript({ videoId, title, segments, source: 'import', voice, ...(thumb ? { thumb } : {}) });
   addItem({
     videoId, title, segmentCount: segments.length, status: 'done',
     voice: audio.length ? 'google' : 'browser',

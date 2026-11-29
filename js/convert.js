@@ -39,7 +39,7 @@ function sameSource(job, rawText) {
 // 変換を実行する。translator は必須、tts は null でもよい（その場合は翻訳だけ）。
 // onProgress({ phase: 'translate' | 'tts' | 'done', done, total, waitSec })
 //   waitSec: Googleの1分あたりの上限に当たって待っている場合の残り秒数（待っていなければ 0）
-export async function runConversion({ videoId, title, rawText, cues, voice }, { translator, tts, onProgress = () => {}, signal }) {
+export async function runConversion({ videoId, title, rawText, cues, voice, thumb = '' }, { translator, tts, onProgress = () => {}, signal }) {
   navigator.storage?.persist?.().catch(() => {});   // 保存したデータを、ブラウザに勝手に消されにくくする
   let job = await db.getJob(videoId);
   if (!sameSource(job, rawText)) {
@@ -48,12 +48,13 @@ export async function runConversion({ videoId, title, rawText, cues, voice }, { 
     job = {
       videoId, title, rawText, cues,
       nextCue: 0, rawSegments: [], translateDone: false,
-      segments: null, voice,
+      segments: null, voice, thumb: thumb || null,
       usage: { inputTokens: 0, outputTokens: 0, ttsChars: 0 },
     };
     await db.putJob(job);
   }
   job.title = title || job.title;
+  if (thumb && !job.thumb) job.thumb = thumb;   // 続きから再開したときに、あとから届いたサムネイルを足す
   const saveItem = (status, voiceKind) => addItem({
     videoId, title: job.title, segmentCount: job.segments?.length ?? 0, status, voice: voiceKind,
   });
@@ -102,6 +103,7 @@ export async function runConversion({ videoId, title, rawText, cues, voice }, { 
   const record = () => ({
     videoId, title: job.title, segments: job.segments,
     source: 'claude', model: MODEL, voice: tts ? job.voice : null, usage: job.usage,
+    ...(job.thumb ? { thumb: job.thumb } : {}),
   });
   // 翻訳が済んだ時点で再生できるようにしておく（声はブラウザ読み上げ）
   await db.putTranscript(record());

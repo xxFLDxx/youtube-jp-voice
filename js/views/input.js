@@ -17,6 +17,7 @@ const PHASE_LABEL = { translate: '翻訳しています', tts: '音声を作っ�
 export function renderInput(root, { resumeId, incoming } = {}) {
   let controller = null;   // 変換中の中断用
   let phase = 'translate';
+  let received = null;     // ブックマークレットから受け取ったサムネイル: { videoId, thumb }
 
   const status = h('p', { class: 'status', role: 'status' });
   const urlInput = h('input', {
@@ -127,6 +128,7 @@ export function renderInput(root, { resumeId, incoming } = {}) {
         title: titleInput.value.trim() || `動画 ${videoId}`,
         rawText, cues,
         voice: getSettings().voice,
+        thumb: received?.videoId === videoId ? received.thumb : '',
       }, {
         translator, tts, signal: controller.signal,
         onProgress: (p) => {
@@ -243,16 +245,19 @@ export function renderInput(root, { resumeId, incoming } = {}) {
   }).catch(() => {});
 
   // ブックマークレットから開かれたとき: 受け取った文字起こしを欄に入れる
-  function fillFromBookmarklet(text) {
+  function fillFromBookmarklet({ text, thumb }) {
     textArea.value = text;
     adoptHeader();
+    // サムネイルは、いっしょに届いた文字起こしの動画のものとして覚えておく（変換時に保存する）
+    const id = parseVideoId((text.match(/^URL:\s*(\S+)/m) || [])[1]);
+    received = id && thumb ? { videoId: id, thumb } : null;
     showEstimate();
     const lines = parseTranscript(text).length;
     if (lines) say(`ブックマークから文字起こし ${lines} 行を受け取りました。内容と料金の目安を確認して「変換する」を押してください。`);
     else say('ブックマークからデータを受け取りましたが、時刻つきの行を読み取れませんでした。', true);
   }
   const PASTE_HINT = '文字起こしはクリップボードにコピーされているはずなので、「英語の文字起こし」の欄に貼り付けてください。';
-  if (incoming?.kind === 'data') fillFromBookmarklet(incoming.text);
+  if (incoming?.kind === 'data') fillFromBookmarklet(incoming);
   else if (incoming?.kind === 'message') {
     say('ブックマークから文字起こしを受け取っています…');
     waitForTranscript(incoming.nonce).then(fillFromBookmarklet)

@@ -37,4 +37,3 @@ export function parseVideoId(input) {
   return id && ID_RE.test(id) ? id : null;
 }
 
-export const thumbnailUrl = (videoId) => `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;

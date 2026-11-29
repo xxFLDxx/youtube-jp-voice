@@ -58,7 +58,17 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; tex
   background: var(--card); border: 1px solid var(--line); border-radius: 12px;
 }
 .video-link { display: flex; gap: 12px; align-items: center; flex: 1; min-width: 0; color: inherit; text-decoration: none; }
-.video-link img { width: 128px; height: 72px; object-fit: cover; border-radius: 8px; background: #000; flex: none; }
+.thumb-box { flex: none; width: 128px; height: 72px; border-radius: 8px; overflow: hidden; background: #000; display: block; }
+.thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-fallback {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  padding: 4px 6px; background: linear-gradient(135deg, #2b3a55, #1b2027); color: #fff; text-align: center;
+}
+.thumb-fallback-mark { font-size: 16px; opacity: .8; line-height: 1; }
+.thumb-fallback-title {
+  font-size: 11px; line-height: 1.3; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
 .video-meta { display: grid; min-width: 0; }
 .video-title { font-weight: 600; overflow-wrap: anywhere; }
 .video-sub { font-size: 13px; color: var(--muted); }

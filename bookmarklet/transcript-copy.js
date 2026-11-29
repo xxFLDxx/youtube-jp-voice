@@ -47,6 +47,64 @@
     return;
   }
 
+  // ---- サムネイル画像 ----
+  // ページが案内している画像（og:image）→ YouTubeの画像を大きいサイズから順に試し、
+  // 一覧用に 320×180 に縮めて文字列にする。灰色の代わりの画像（幅120px）は使わない。
+  // 画像がどれも読み取れなければ、再生中の映像の今の1コマを使う。それも無理なら ''。
+  function loadImage(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('load failed'));
+      img.src = url;
+    });
+  }
+  async function grabThumbnail() {
+    const urls = [];
+    const og = document.querySelector('meta[property="og:image"]');
+    // ページを移動しても og:image が前の動画のままのことがあるので、この動画のものか確かめる
+    if (og && og.content && og.content.includes(videoId)) urls.push(og.content);
+    for (const size of ['maxresdefault', 'sddefault', 'hqdefault', 'mqdefault']) {
+      urls.push(`https://i.ytimg.com/vi/${videoId}/${size}.jpg`);
+    }
+    for (const url of urls) {
+      try {
+        const img = await loadImage(url);
+        if (img.naturalWidth <= 120) continue;
+        const W = 320, H = 180, want = W / H;
+        let sw = img.naturalWidth, sh = img.naturalHeight, sx = 0, sy = 0;
+        if (sw / sh < want) { const nh = sw / want; sy = (sh - nh) / 2; sh = nh; }   // 4:3 の上下の黒帯を切る
+        else { const nw = sh * want; sx = (sw - nw) / 2; sw = nw; }
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
+        return canvas.toDataURL('image/jpeg', 0.8);
+      } catch (e) { /* 次の候補へ */ }
+    }
+    // 画像を読み取れなかったとき（読み取りが許されていない等）: 再生中の映像の、今の1コマを代わりに使う
+    try {
+      const video = document.querySelector('video');
+      const inAd = !!document.querySelector('.ad-showing');     // 広告の映像は使わない
+      if (video && !inAd && video.readyState >= 2 && video.videoWidth > 120) {
+        const W = 320, H = 180, want = W / H;
+        let sw = video.videoWidth, sh = video.videoHeight, sx = 0, sy = 0;
+        if (sw / sh < want) { const nh = sw / want; sy = (sh - nh) / 2; sh = nh; }
+        else { const nw = sh * want; sx = (sw - nw) / 2; sw = nw; }
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        canvas.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
+        return canvas.toDataURL('image/jpeg', 0.8);
+      }
+    } catch (e) { /* 映像からも取れない */ }
+    return '';
+  }
+  // 文字起こしを探すのと並行して取りに行き、長くても2.5秒で打ち切る
+  // （待ちすぎると、ブラウザが新しいタブを開かせてくれなくなるため）
+  const thumbPromise = Promise.race([grabThumbnail().catch(() => ''), sleep(2500).then(() => '')]);
+
   // ---- 文字起こしの読み取り ----
   // 要素の中の文字を上から順にたどり、「時刻」とそれに続く文の組を集める。
   // 部品の名前（class など）に頼らないので、YouTubeの画面の作りが多少変わっても動きます。
@@ -167,13 +225,14 @@
   }
   // ---- アプリを新しいタブで開いて、文字起こしを渡す ----
   // 戻り値: 'sent'（渡した） | 'blocked'（タブを開けなかった） | 'failed'（開いたが渡せなかった）
-  async function openApp() {
+  async function openApp(thumb) {
     let appOrigin;
     try { appOrigin = new URL(APP_URL).origin; } catch (e) { return 'blocked'; }   // 古い登録のしかた（アプリのアドレスなし）
     const encoded = encodeURIComponent(output);
     if (encoded.length <= URL_LIMIT) {
       // ふつうの長さ: アドレスの # 以降に載せる（# 以降はサーバーには送られず、開いたアプリだけが読む）
-      return window.open(`${APP_URL}#/receive?d=${encoded}`, '_blank') ? 'sent' : 'blocked';
+      const t = thumb ? `&t=${encodeURIComponent(thumb)}` : '';
+      return window.open(`${APP_URL}#/receive?d=${encoded}${t}`, '_blank') ? 'sent' : 'blocked';
     }
     // とても長いとき: 合言葉を決めてアプリを開き、「準備できた」の知らせを待ってから渡す
     const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
@@ -185,7 +244,7 @@
         if (!e.data || e.data.type !== 'ytjp-ready' || e.data.nonce !== nonce) return;
         clearTimeout(timer);
         window.removeEventListener('message', onMessage);
-        win.postMessage({ type: 'ytjp-transcript', nonce, text: output }, appOrigin);   // 送り先はアプリだけ
+        win.postMessage({ type: 'ytjp-transcript', nonce, text: output, thumb }, appOrigin);   // 送り先はアプリだけ
         resolve('sent');
       }
       window.addEventListener('message', onMessage);
@@ -203,7 +262,7 @@
   // copied: クリップボードへのコピーが済んでいるか
   async function deliver(copied) {
     show(`文字起こし ${cues.length} 行をアプリに渡しています…`);
-    const result = await openApp();
+    const result = await openApp(await thumbPromise);
     const clip = copied ? '文字起こしはクリップボードにコピーしてあります。' : '';
     if (result === 'sent') {
       show(`アプリを新しいタブで開き、文字起こし ${cues.length} 行を渡しました。${notEnglish}`);

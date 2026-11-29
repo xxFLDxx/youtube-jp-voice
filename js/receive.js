@@ -3,12 +3,15 @@
 //   1. アドレスの # 以降に載せる:  #/receive?d=<文字起こし>    … ふつうの長さ
 //   2. postMessage（タブ同士の通信）: #/receive?n=<合言葉>      … とても長いとき
 // どちらも「YouTubeのページで押したブックマークレット」からのものだけを受け取ります。
+import { isValidThumb } from './thumb.js';
+
 const YOUTUBE_ORIGINS = ['https://www.youtube.com', 'https://m.youtube.com', 'https://music.youtube.com'];
 const MAX_CHARS = 5_000_000;
 const NONCE_RE = /^[0-9a-f]{32}$/;
 
 // 開かれたときのアドレスに受け渡しの指定があれば取り出す（アドレスからはすぐ消す）。
-// 戻り値: null | { kind: 'data', text } | { kind: 'message', nonce } | { kind: 'rejected' }
+// 戻り値: null | { kind: 'data', text, thumb } | { kind: 'message', nonce } | { kind: 'rejected' }
+//   thumb: サムネイル画像（無ければ ''）
 export function takeIncoming() {
   const m = location.hash.match(/^#\/receive\?(.*)$/s);
   if (!m) return null;
@@ -24,10 +27,11 @@ export function takeIncoming() {
   let from = '';
   try { from = new URL(document.referrer).origin; } catch { /* 開いた元が分からない */ }
   if (!YOUTUBE_ORIGINS.includes(from) || text.length > MAX_CHARS) return { kind: 'rejected' };
-  return { kind: 'data', text };
+  const thumb = params.get('t');
+  return { kind: 'data', text, thumb: isValidThumb(thumb) ? thumb : '' };
 }
 
-// postMessage で文字起こしが届くのを待つ。届かなければエラーにする
+// postMessage で文字起こしが届くのを待つ。届かなければエラーにする。戻り値: { text, thumb }
 export function waitForTranscript(nonce, { timeoutMs = 10_000 } = {}) {
   return new Promise((resolve, reject) => {
     const opener = window.opener;
@@ -43,7 +47,7 @@ export function waitForTranscript(nonce, { timeoutMs = 10_000 } = {}) {
       const d = e.data;
       if (!d || d.type !== 'ytjp-transcript' || d.nonce !== nonce) return;
       if (typeof d.text !== 'string' || d.text.length > MAX_CHARS) return finish(reject, new Error('too large'));
-      finish(resolve, d.text);
+      finish(resolve, { text: d.text, thumb: isValidThumb(d.thumb) ? d.thumb : '' });
     }
     window.addEventListener('message', onMessage);
     // 「受け取る準備ができた」と知らせる（相手が聞き始める前に送ってしまっても届くよう、何度か送る）

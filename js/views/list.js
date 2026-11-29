@@ -1,6 +1,6 @@
 import { h } from '../dom.js';
 import { listItems, removeItem } from '../store.js';
-import { thumbnailUrl } from '../youtube.js';
+import { thumbnail } from '../thumb.js';
 import { deleteVideo } from '../db.js';
 import { exportVideo, download, readHeader, importVideo, formatSize } from '../transfer.js';
 import { getFolder, ensureWritable, saveToFolder } from '../save-folder.js';
@@ -94,7 +94,7 @@ export function renderList(root) {
     section.append(h('ul', { class: 'video-list' }, items.map(item =>
       h('li', { class: 'video-item' },
         h('a', { class: 'video-link', href: `#/watch/${item.videoId}` },
-          h('img', { src: thumbnailUrl(item.videoId), alt: '', loading: 'lazy', width: 160, height: 90 }),
+          thumbnail(item),
           h('span', { class: 'video-meta' },
             h('span', { class: 'video-title' }, item.title),
             h('span', { class: 'video-sub' },
